@@ -30,8 +30,8 @@
   };
 
   const COLORS = {
-    defender: { body: "#8fa9b2", dark: "#5f7880", text: "#cfe3ea" },
-    attacker: { body: "#d58a62", dark: "#9c5a3b", text: "#ffd2b8" },
+    defender: { body: "#8fa9b2", dark: "#5f7880", text: "#cfe3ea", shadow: "rgba(143,169,178,0.32)" },
+    attacker: { body: "#d58a62", dark: "#9c5a3b", text: "#ffd2b8", shadow: "rgba(213,138,98,0.32)" },
     crit: "#ffb24a",
     miss: "#8b9599",
   };
@@ -60,6 +60,39 @@
       } catch {}
     },
   };
+
+  // ───────────────────────── colores ─────────────────────────
+  const FLAG_COLORS = globalThis.__battleFxFlagColors ?? {};
+  // Los caros (tanque y avión) se ven más grandes.
+  const UNIT_SCALE = { tank: 1.35, jet: 1.7 };
+  const WEAPON = {
+    knife: { blade: "#e4e9ee", grip: "#7a4f2c" },
+    gun: { metal: "#aab2b9" },
+    rifle: { wood: "#9a6434", metal: "#c3c9ce" },
+    sniper: { body: "#7d8c4c", scope: "#1d2224", glint: "#9fe0ff" },
+  };
+  const TANK = { hull: "#66744a", turret: "#76855a", dark: "#454f33" };
+  const JET = { body: "#b4c0ca", wing: "#99a7b3", dark: "#76838f" };
+  const TRACER = { gun: "rgba(255,214,120,0.95)", rifle: "rgba(255,238,190,0.9)", sniper: "rgba(185,235,255,0.95)" };
+
+  const hexRgb = (h) => {
+    const n = parseInt(h.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const rgbHex = (r, g, b) => `#${[r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, "0")).join("")}`;
+  /** f > 0 aclara hacia blanco, f < 0 oscurece hacia negro. */
+  function shade(h, f) {
+    const [r, g, b] = hexRgb(h);
+    const to = f < 0 ? 0 : 255;
+    const k = Math.abs(f);
+    return rgbHex(r + (to - r) * k, g + (to - g) * k, b + (to - b) * k);
+  }
+  const lum = (h) => {
+    const [r, g, b] = hexRgb(h);
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  };
+  // Sobre el fondo oscuro del terreno, los colores muy oscuros no se verían.
+  const visible = (h) => (lum(h) < 0.2 ? shade(h, 0.4) : h);
 
   // ───────────────────────── API del juego ─────────────────────────
   function apiBase() {
@@ -417,7 +450,8 @@
         info: null,
         alpha: 1,
         // aviones: altura y vaivén propios
-        skyY: rand(18, 56),
+        skyY: rand(28, 58),
+        heading: SIDE_DIR[side],
         sway: rand(0.4, 0.8),
       };
       units.set(userId, u);
@@ -430,15 +464,16 @@
       return u;
     }
 
+    // Boca del arma en coordenadas del lienzo; mismas medidas que drawArms/drawTank/drawJet.
     function muzzle(u) {
       const dir = SIDE_DIR[u.side];
-      const S = CFG.scale;
-      if (u.kind === "jet") return { x: u.x + dir * 10 * S, y: u.y + 2 * S };
+      const S = CFG.scale * (UNIT_SCALE[u.kind] ?? 1);
+      if (u.kind === "jet") return { x: u.x - (u.heading ?? dir) * 1 * S, y: u.y + 3 * S };
       const gy = groundY(u.x);
-      if (u.kind === "tank") return { x: u.x + dir * 16 * S, y: gy - 10 * S };
-      const kneel = u.kind === "sniper" ? 4 : 0;
-      const len = { knife: 4, gun: 6, rifle: 11, sniper: 14 }[u.kind] ?? 3;
-      return { x: u.x + dir * (4 + len) * S, y: gy + (-15 + kneel) * S };
+      if (u.kind === "tank") return { x: u.x + dir * 20 * S, y: gy - 13.6 * S };
+      const shY = -18 + (u.kneel ? 3.5 : 0);
+      const tip = { rifle: [10.5, 3], sniper: [14.5, 2.9], gun: [9, 1.9], knife: [11, 2.9] }[u.kind] ?? [7, 2.4];
+      return { x: u.x + dir * tip[0] * S, y: gy + (shY + tip[1]) * S };
     }
 
     function pickTarget(side) {
@@ -471,30 +506,43 @@
 
       if (kind === "knife" || kind === "fist") {
         u.lunge = 1;
-        sparks(from.x + SIDE_DIR[side] * 6, from.y, crit ? 10 : 4, crit ? COLORS.crit : "#e8e2d0");
+        sparks(from.x, from.y, crit ? 10 : 4, crit ? COLORS.crit : "#e8e2d0");
+      } else if (kind === "jet") {
+        // Encima del enemigo suelta una bomba; desde su lado, un misil.
+        const f = front();
+        const overEnemy = side === "defender" ? u.x > f + 10 : u.x < f - 10;
+        u.lastDropAt = now();
+        if (overEnemy) {
+          shots.push({ kind: "bomb", x: from.x, y: from.y, vx: (u.heading ?? 1) * 1.4, vy: 0.3, crit, missed, side, t: 0 });
+        } else {
+          shots.push({ kind: "missile", x0: from.x, y0: from.y, x1: to.x, y1: groundY(to.x) - 1, t: 0, dur: 520, crit, missed, side });
+        }
       } else {
         u.recoil = 1;
-        flash(from.x, from.y, kind === "tank" ? 7 : 4);
+        const tank = kind === "tank";
+        flash(from.x, from.y, tank ? 10 : kind === "sniper" ? 5 : 4);
+        if (tank) particles.push({ type: "smoke", x: from.x, y: from.y, vx: SIDE_DIR[side] * 0.2, vy: -0.2, r: 3, life: 700, t: 0 });
         shots.push({
-          kind: kind === "tank" ? "shell" : kind === "jet" ? "missile" : "bullet",
+          kind: tank ? "shell" : "bullet",
+          color: TRACER[kind] ?? TRACER.rifle,
           x0: from.x,
           y0: from.y,
           x1: missed ? to.x + SIDE_DIR[side] * rand(20, 50) : to.x,
           y1: missed ? to.y - rand(10, 30) : to.y,
           t: 0,
-          dur: kind === "tank" ? 520 : kind === "jet" ? 420 : 160 + Math.random() * 120,
+          dur: tank ? 560 : kind === "sniper" ? 110 : 160 + Math.random() * 100,
           crit,
           missed,
           side,
         });
       }
       // Solo los críticos y los fallos llevan número: con 20 golpes por segundo, todos juntos no se leen.
-      if (crit || missed) {
+      if (crit || missed || kind === "jet") {
         texts.push({
           x: u.x + rand(-6, 6),
           y: (u.kind === "jet" ? u.y : groundY(u.x)) - 34 * CFG.scale,
-          text: missed ? "fallo" : `${fmt(h.damages ?? 0)}!`,
-          color: missed ? COLORS.miss : COLORS.crit,
+          text: missed ? "fallo" : `${fmt(h.damages ?? 0)}${crit ? "!" : ""}`,
+          color: missed ? COLORS.miss : crit ? COLORS.crit : "#ffe2b0",
           size: missed ? 9 : 11,
           t: 0,
         });
@@ -510,8 +558,24 @@
         particles.push({ type: "spark", x, y, vx: rand(-1.4, 1.4), vy: rand(-2, -0.3), color, life: rand(250, 500), t: 0 });
       }
     }
+    // Bomba de avión: lo más gordo de la escena.
+    function megaBoom(x, y, crit, missed) {
+      if (missed) {
+        particles.push({ type: "dust", x, y, life: 700, t: 0, big: true });
+        boom(x, y, false);
+        return;
+      }
+      particles.push({ type: "flash", x, y: y - 4, r: crit ? 34 : 26, life: 160, t: 0 });
+      particles.push({ type: "boom", x, y: y - 3, r: crit ? 26 : 20, life: 700, t: 0 });
+      particles.push({ type: "ring", x, y: y - 2, r: crit ? 46 : 34, life: 520, t: 0 });
+      for (let i = 0; i < 8; i++) {
+        particles.push({ type: "smoke", x: x + rand(-8, 8), y: y - rand(2, 10), vx: rand(-0.2, 0.2), vy: rand(-0.6, -0.25), r: rand(5, 9), life: rand(1400, 2400), t: 0 });
+      }
+      sparks(x, y - 3, crit ? 22 : 14, crit ? COLORS.crit : "#ffcf80");
+    }
     function boom(x, y, big) {
-      particles.push({ type: "boom", x, y, r: big ? 14 : 8, life: big ? 520 : 360, t: 0 });
+      particles.push({ type: "boom", x, y, r: big ? 15 : 8, life: big ? 560 : 360, t: 0 });
+      if (big) particles.push({ type: "ring", x, y, r: 22, life: 380, t: 0 });
       for (let i = 0; i < (big ? 6 : 3); i++) {
         particles.push({ type: "smoke", x: x + rand(-4, 4), y: y - rand(0, 4), vx: rand(-0.15, 0.15), vy: rand(-0.35, -0.1), r: rand(3, 6), life: rand(900, 1600), t: 0 });
       }
@@ -543,7 +607,62 @@
     }
 
     // ── dibujo ──
-    function drawHead(u, x, y, r) {
+    // Uniforme con los colores de la bandera del jugador (tabla de src/flagColors.js).
+    function palette(u) {
+      const code = u.info?.code ?? "";
+      if (u.pal && u.palCode === code) return u.pal;
+      const c = FLAG_COLORS[code] ?? [];
+      const torso = visible(c[0] ?? COLORS[u.side].body);
+      const pants = visible(c[1] ?? shade(torso, -0.3));
+      const accent = visible(c[2] ?? c[1] ?? torso);
+      u.pal = { torso, pants, accent, helmet: shade(torso, -0.45) };
+      u.palCode = code;
+      return u.pal;
+    }
+
+    function blob(x, y, rx, ry) {
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    function poly(...p) {
+      ctx.beginPath();
+      ctx.moveTo(p[0], p[1]);
+      for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+    function line(x0, y0, x1, y1, w, color) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+    function limb(x0, y0, x1, y1, x2, y2, w, color) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    }
+    function roundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function drawHead(u, x, y, r, helmet) {
       const av = u.info?.avatar;
       ctx.save();
       ctx.beginPath();
@@ -552,25 +671,29 @@
         ctx.clip();
         ctx.drawImage(av, x - r, y - r, r * 2, r * 2);
       } else {
-        ctx.fillStyle = COLORS[u.side].body;
+        ctx.fillStyle = "#c9b79c";
         ctx.fill();
       }
       ctx.restore();
+      ctx.strokeStyle = "rgba(0,0,0,0.55)";
+      ctx.lineWidth = 0.7;
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.strokeStyle = COLORS[u.side].dark;
-      ctx.lineWidth = 1;
       ctx.stroke();
+      if (helmet) {
+        // casco: cúpula sobre la frente y un ala fina
+        ctx.fillStyle = helmet;
+        ctx.beginPath();
+        ctx.arc(x, y - 0.2, r + 0.7, Math.PI * 1.08, Math.PI * 1.92);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillRect(x - r - 1, y - r * 0.42, (r + 1) * 2, 0.9);
+      }
     }
 
     function drawSmallFlag(code, x, y, dir, t) {
       const f = flag(code);
-      ctx.strokeStyle = "#c9c2b0";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y - 12);
-      ctx.stroke();
+      line(x, y, x, y - 12, 0.8, "#cfc6b2");
       if (!f) return;
       // Ondea hacia atrás: la tela sale del mástil en sentido contrario a donde mira.
       const w = 9;
@@ -584,144 +707,235 @@
       }
     }
 
+    function boot(x, y, dir) {
+      ctx.fillStyle = "#24201c";
+      roundRect(dir === 1 ? x - 1 : x - 2.6, y - 1.3, 3.6, 1.5, 0.6);
+      ctx.fill();
+    }
+
+    // Brazos y arma; devuelve nada: la boca del cañón la calcula muzzle() con las mismas medidas.
+    function drawArms(u, x, shY, dir, pal) {
+      const r = u.recoil * 1.6 * dir;
+      const gy = shY + 3.2;
+      const sleeve = shade(pal.torso, -0.1);
+      const sleeveBack = shade(pal.torso, -0.32);
+      const glove = "#2a2622";
+      const k = u.kind;
+      if (k === "rifle" || k === "sniper") {
+        const x0 = x - dir * 1.5 - r;
+        limb(x - dir * 0.6, shY + 1.6, x - dir * 0.2, shY + 4.8, x0 + dir * 2.6, gy + 0.7, 1.7, sleeveBack);
+        if (k === "rifle") {
+          const w = WEAPON.rifle;
+          line(x0, gy + 0.9, x0 + dir * 4, gy + 0.2, 2.3, w.wood);
+          line(x0 + dir * 3, gy, x0 + dir * 12, gy - 0.2, 1.3, w.metal);
+          line(x0 + dir * 5.6, gy + 0.6, x0 + dir * 5.1, gy + 2.8, 1.3, "#3a3d3f");
+          line(x0 + dir * 6.8, gy + 0.3, x0 + dir * 9.2, gy + 0.2, 1.9, w.wood);
+        } else {
+          const w = WEAPON.sniper;
+          line(x0, gy + 0.6, x0 + dir * 10, gy, 2.1, w.body);
+          line(x0 + dir * 9, gy - 0.1, x0 + dir * 16, gy - 0.3, 1.1, shade(w.body, -0.25));
+          line(x0 + dir * 4, gy - 1.7, x0 + dir * 8, gy - 1.7, 1.7, w.scope);
+          ctx.fillStyle = w.glint;
+          ctx.fillRect(x0 + dir * 8 - 0.4, gy - 2.2, 0.9, 0.9);
+          if (u.kneel) {
+            line(x0 + dir * 12, gy, x0 + dir * 11, gy + 4.6, 0.6, "#5a5f60");
+            line(x0 + dir * 12, gy, x0 + dir * 13.2, gy + 4.6, 0.6, "#5a5f60");
+          }
+        }
+        const hx = x0 + dir * (k === "sniper" ? 8.5 : 7.8);
+        limb(x + dir * 0.8, shY + 1.6, x + dir * 3.4, shY + 4.6, hx, gy + 0.7, 1.7, sleeve);
+        ctx.fillStyle = glove;
+        blob(hx, gy + 0.8, 0.9, 0.9);
+        blob(x0 + dir * 2.6, gy + 0.8, 0.9, 0.9);
+      } else if (k === "gun") {
+        limb(x - dir * 0.6, shY + 1.6, x - dir * 1, shY + 5, x - dir * 0.6, shY + 7.6, 1.6, sleeveBack);
+        const hx = x + dir * 6 - r;
+        limb(x + dir * 0.8, shY + 1.6, x + dir * 3.4, shY + 2.4, hx, shY + 2.6, 1.7, sleeve);
+        line(hx - dir * 0.4, shY + 1.9, hx + dir * 3, shY + 1.9, 1.5, WEAPON.gun.metal);
+        line(hx, shY + 2.2, hx - dir * 0.3, shY + 3.8, 1.1, "#3a3d3f");
+        ctx.fillStyle = glove;
+        blob(hx, shY + 2.6, 0.9, 0.9);
+      } else if (k === "knife") {
+        limb(x - dir * 0.6, shY + 1.6, x - dir * 1.4, shY + 4.6, x - dir * 0.4, shY + 6.4, 1.6, sleeveBack);
+        const hx = x + dir * 6;
+        limb(x + dir * 0.8, shY + 1.6, x + dir * 3.2, shY + 3.6, hx, shY + 3, 1.7, sleeve);
+        ctx.fillStyle = WEAPON.knife.blade;
+        poly(hx + dir * 0.8, shY + 2.3, hx + dir * 5.2, shY + 2.9, hx + dir * 0.8, shY + 3.6);
+        line(hx - dir * 0.6, shY + 3, hx + dir * 0.8, shY + 3, 1.3, WEAPON.knife.grip);
+        ctx.fillStyle = glove;
+        blob(hx, shY + 3, 0.9, 0.9);
+      } else {
+        // puños
+        limb(x - dir * 0.6, shY + 1.6, x + dir * 1.6, shY + 4.6, x + dir * 4, shY + 3, 1.7, sleeveBack);
+        limb(x + dir * 0.8, shY + 1.6, x + dir * 3.6, shY + 4.2, x + dir * 6.4 + u.lunge * dir * 2, shY + 2.4, 1.7, sleeve);
+        ctx.fillStyle = glove;
+        blob(x + dir * 4, shY + 3, 1, 1);
+        blob(x + dir * 6.4 + u.lunge * dir * 2, shY + 2.4, 1, 1);
+      }
+    }
+
     function drawInfantry(u, t) {
       const dir = SIDE_DIR[u.side];
-      const c = COLORS[u.side];
+      const pal = palette(u);
       const walking = u.state === "enter" || u.state === "leave" || Math.abs(targetX(u) - u.x) > 1.5;
       const gy = groundY(u.x);
-      const kneel = u.kind === "sniper" && !walking ? 4 : 0;
-      const stride = walking ? Math.sin(t * 0.018 + u.phase) * 3 : 0;
-      const bob = walking ? Math.abs(Math.sin(t * 0.018 + u.phase)) * 1 : Math.sin(t * 0.004 + u.phase) * 0.4;
-      const lunge = u.lunge * 5 * dir;
-      const x = u.x + lunge;
-      const hipY = gy - 9 + kneel - bob;
-      const neckY = hipY - 8;
+      u.kneel = u.kind === "sniper" && !walking;
+      const cyc = t * 0.018 + u.phase;
+      const sw = walking ? Math.sin(cyc) : 0;
+      const bob = walking ? Math.abs(Math.cos(cyc)) * 0.8 : Math.sin(t * 0.004 + u.phase) * 0.3;
+      const x = u.x + u.lunge * 5 * dir;
+      const hipY = gy - 10 + (u.kneel ? 3.5 : 0) - bob;
+      const shY = hipY - 8;
 
-      ctx.strokeStyle = c.body;
-      ctx.lineCap = "round";
-      ctx.lineWidth = 2;
-      // piernas
-      ctx.beginPath();
-      if (kneel) {
-        ctx.moveTo(x, hipY);
-        ctx.lineTo(x + dir * 4, gy - 4);
-        ctx.lineTo(x + dir * 5, gy);
-        ctx.moveTo(x, hipY);
-        ctx.lineTo(x - dir * 4, gy);
+      ctx.fillStyle = COLORS[u.side].shadow;
+      blob(x, gy + 0.6, 6.5, 1.5);
+
+      // piernas (la de atrás, más oscura)
+      const legBack = shade(pal.pants, -0.28);
+      if (u.kneel) {
+        limb(x - 0.6, hipY, x - dir * 3.4, gy - 0.9, x - dir * 7, gy - 0.5, 2.4, legBack);
+        limb(x + 0.6, hipY, x + dir * 4.4, hipY + 1.4, x + dir * 4.8, gy, 2.4, pal.pants);
+        boot(x - dir * 7, gy, dir);
+        boot(x + dir * 4.8, gy, dir);
       } else {
-        ctx.moveTo(x, hipY);
-        ctx.lineTo(x + stride, gy);
-        ctx.moveTo(x, hipY);
-        ctx.lineTo(x - stride, gy);
+        for (const [s, col] of [
+          [-1, legBack],
+          [1, pal.pants],
+        ]) {
+          const fx = x + dir * s * sw * 3.4;
+          const lift = walking ? Math.max(0, Math.sin(cyc + (s > 0 ? 0 : Math.PI))) * 1.2 : 0;
+          limb(x, hipY, (x + fx) / 2 + dir * 0.9, (hipY + gy) / 2 - lift * 0.5, fx, gy - lift, 2.4, col);
+          boot(fx, gy - lift, dir);
+        }
       }
-      ctx.stroke();
+
+      // mochila con el mástil de la bandera
+      drawSmallFlag(u.info?.code, x - dir * 3.6, shY + 1.5, dir, t);
+      ctx.fillStyle = shade(pal.pants, -0.4);
+      roundRect(x - dir * 3.4 - 1.4, shY + 1, 2.8, 5.6, 0.8);
+      ctx.fill();
+
       // cuerpo
-      ctx.lineWidth = 3;
+      ctx.fillStyle = pal.torso;
       ctx.beginPath();
-      ctx.moveTo(x, hipY);
-      ctx.lineTo(x, neckY);
-      ctx.stroke();
-      // arma
-      const recoil = u.recoil * 2 * dir;
-      const armY = neckY + 2;
-      const len = { knife: 4, gun: 6, rifle: 11, sniper: 14 }[u.kind] ?? 0;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(x, armY);
-      ctx.lineTo(x + dir * 4 - recoil, armY);
-      ctx.stroke();
-      if (len) {
-        ctx.strokeStyle = "#d9d2c0";
-        ctx.lineWidth = u.kind === "sniper" || u.kind === "rifle" ? 1.6 : 1.3;
-        ctx.beginPath();
-        ctx.moveTo(x + dir * 1 - recoil, armY + 0.5);
-        ctx.lineTo(x + dir * (4 + len) - recoil, armY - (u.kind === "knife" ? 1 : 0));
-        ctx.stroke();
-      }
-      drawHead(u, x, neckY - 4, 4.2);
-      drawSmallFlag(u.info?.code, x - dir * 3, neckY - 1, dir, t);
+      ctx.moveTo(x - 2.4, hipY + 0.6);
+      ctx.lineTo(x + 2.4, hipY + 0.6);
+      ctx.lineTo(x + 3, shY + 1.4);
+      ctx.quadraticCurveTo(x, shY - 0.6, x - 3, shY + 1.4);
+      ctx.closePath();
+      ctx.fill();
+      line(x - 2.5, hipY - 0.5, x + 2.5, hipY - 0.5, 0.9, shade(pal.torso, -0.5));
+      line(x - dir * 2.3, shY + 1.4, x + dir * 2, hipY - 0.9, 0.7, shade(pal.torso, -0.4));
+      line(x - 1.4, shY + 0.6, x + 1.4, shY + 0.6, 0.8, pal.accent);
+
+      drawArms(u, x, shY, dir, pal);
+      line(x + dir * 0.3, shY, x + dir * 0.4, shY - 1, 1.4, "#c9b79c");
+      drawHead(u, x + dir * 0.4, shY - 3.6, 3.9, pal.helmet);
     }
 
     function drawTank(u, t) {
       const dir = SIDE_DIR[u.side];
-      const c = COLORS[u.side];
-      const x = u.x - u.recoil * 2 * dir;
+      const pal = palette(u);
       const gy = groundY(u.x);
+      const x = u.x;
       const moving = u.state !== "fight" || Math.abs(targetX(u) - u.x) > 1.5;
-      const shake = moving ? Math.sin(t * 0.05) * 0.4 : 0;
+      const shake = moving ? Math.sin(t * 0.05) * 0.35 : 0;
+      const T = TANK;
+      ctx.fillStyle = COLORS[u.side].shadow;
+      blob(x, gy + 0.8, 15, 2);
       ctx.save();
       ctx.translate(x, gy + shake);
       ctx.scale(dir, 1);
       // orugas
-      ctx.fillStyle = c.dark;
-      roundRect(-12, -5, 24, 5, 2.5);
+      ctx.fillStyle = "#2b2f2a";
+      roundRect(-13.5, -6, 27, 6, 3);
       ctx.fill();
-      ctx.fillStyle = "#2a3335";
-      for (let i = -9; i <= 9; i += 4.5) {
-        ctx.beginPath();
-        ctx.arc(i, -2.5, 1.4, 0, Math.PI * 2);
-        ctx.fill();
+      const roll = moving ? (t * 0.01) % 4.2 : 0;
+      for (let i = -10.5; i <= 10.6; i += 4.2) {
+        ctx.fillStyle = "#596052";
+        blob(i, -2.8, 1.8, 1.8);
+        ctx.fillStyle = "#2b2f2a";
+        blob(i + Math.cos(roll) * 0.6, -2.8 + Math.sin(roll) * 0.6, 0.55, 0.55);
       }
-      // casco y torreta
-      ctx.fillStyle = c.body;
-      roundRect(-11, -9, 21, 5, 1.5);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(-1, -9, 6, 3.6, 0, Math.PI, 0);
-      ctx.fill();
-      ctx.strokeStyle = c.body;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(3, -10);
-      ctx.lineTo(16, -10.5);
-      ctx.stroke();
+      // casco
+      ctx.fillStyle = T.hull;
+      poly(-13, -6, -13, -9.2, -7, -11, 9, -11, 14.2, -7.4, 14.2, -6);
+      ctx.fillStyle = T.dark;
+      ctx.fillRect(-13, -6.9, 27, 0.9);
+      // franja con los colores del país
+      ctx.fillStyle = pal.torso;
+      ctx.fillRect(-9, -9.7, 7, 1.5);
+      ctx.fillStyle = pal.pants;
+      ctx.fillRect(-2, -9.7, 7, 1.5);
+      ctx.fillStyle = pal.accent;
+      ctx.fillRect(5, -9.7, 3.5, 1.5);
+      // torreta y cañón
+      const rc = u.recoil * 2.2;
+      ctx.fillStyle = T.turret;
+      poly(-6.5, -11, -5.4, -15.2, 3, -15.8, 7.4, -12.9, 7.4, -11);
+      line(6.5 - rc, -13.4, 19 - rc, -13.7, 1.9, T.dark);
+      ctx.fillStyle = T.dark;
+      ctx.fillRect(18.2 - rc, -14.8, 2.4, 2.3);
+      ctx.fillRect(-3.8, -16.2, 4.2, 1);
       ctx.restore();
-      drawHead(u, x - dir * 1, gy - 15, 3.6);
-      drawSmallFlag(u.info?.code, x - dir * 8, gy - 9, dir, t);
+      const f = flag(u.info?.code);
+      if (f) ctx.drawImage(f, x + dir * 0.6 - 2.9, gy - 14.6 + shake, 5.8, 3.8);
+      drawHead(u, x - dir * 1.7, gy - 18.8 + shake, 2.9, pal.helmet);
     }
 
     function drawJet(u, t) {
-      const dir = SIDE_DIR[u.side];
-      const c = COLORS[u.side];
+      const dir = u.heading ?? SIDE_DIR[u.side];
+      const pal = palette(u);
+      const J = JET;
       ctx.save();
       ctx.translate(u.x, u.y);
-      ctx.scale(dir * (u.vdir ?? 1), 1);
-      ctx.fillStyle = c.body;
+      ctx.scale(dir, 1);
+      ctx.rotate(u.bank ?? 0);
+      // postcombustión
+      const fl = 3 + Math.random() * 3;
+      ctx.fillStyle = "rgba(255,150,50,0.85)";
+      poly(-13, -1.1, -13 - fl, 0, -13, 1.1);
+      ctx.fillStyle = "rgba(255,235,150,0.9)";
+      poly(-13, -0.5, -13 - fl * 0.5, 0, -13, 0.5);
+      // ala del fondo
+      ctx.fillStyle = J.dark;
+      poly(2, -0.6, -6, -5.2, -8.6, -5.2, -5, -0.6);
+      // fuselaje
+      ctx.fillStyle = J.body;
       ctx.beginPath();
-      ctx.moveTo(12, 0);
-      ctx.lineTo(-9, -2.2);
-      ctx.lineTo(-12, -6);
-      ctx.lineTo(-13, 1.6);
-      ctx.lineTo(-9, 2.2);
-      ctx.closePath();
+      ctx.moveTo(15.5, 0.4);
+      ctx.quadraticCurveTo(10, -2.6, 4, -2.3);
+      ctx.lineTo(-11, -1.9);
+      ctx.lineTo(-13.2, -1.1);
+      ctx.lineTo(-13.2, 1.2);
+      ctx.lineTo(-10, 2);
+      ctx.lineTo(8, 2);
+      ctx.quadraticCurveTo(12.5, 1.7, 15.5, 0.4);
       ctx.fill();
-      ctx.fillStyle = c.dark;
-      ctx.beginPath();
-      ctx.moveTo(2, 0.5);
-      ctx.lineTo(-5, 6);
-      ctx.lineTo(-7, 6);
-      ctx.lineTo(-4, 0.5);
-      ctx.closePath();
-      ctx.fill();
-      // estela
-      ctx.strokeStyle = "rgba(200,200,190,0.25)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(-13, 0);
-      ctx.lineTo(-30, 0);
-      ctx.stroke();
+      line(-11, 0.3, 9, 0.3, 0.5, J.dark);
+      // deriva con los colores del país
+      ctx.fillStyle = pal.torso;
+      poly(-8, -1.9, -12.4, -7.8, -14.3, -7.8, -12.8, -1.5);
+      line(-10.3, -4.4, -13.4, -4.4, 1.1, pal.pants);
+      // cabina
+      ctx.fillStyle = "#24475f";
+      blob(6.6, -2.2, 3.3, 1.4);
+      ctx.fillStyle = "rgba(200,240,255,0.7)";
+      blob(7.6, -2.8, 1, 0.35);
+      // bomba colgada
+      if (now() - (u.lastDropAt ?? 0) > 700) {
+        ctx.fillStyle = "#30353a";
+        blob(-1, 3, 2.6, 0.95);
+      }
+      // ala de delante con escarapela
+      ctx.fillStyle = J.wing;
+      poly(3, 0.9, -6, 6.8, -9.2, 6.8, -5.6, 1.1);
+      ctx.fillStyle = pal.torso;
+      blob(-5, 3.7, 1.7, 1.7);
+      ctx.fillStyle = pal.pants;
+      blob(-5, 3.7, 0.85, 0.85);
       ctx.restore();
-      drawHead(u, u.x + dir * 3 * (u.vdir ?? 1), u.y - 3.5, 3.2);
-    }
-
-    function roundRect(x, y, w, h, r) {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.arcTo(x + w, y, x + w, y + h, r);
-      ctx.arcTo(x + w, y + h, x, y + h, r);
-      ctx.arcTo(x, y + h, x, y, r);
-      ctx.arcTo(x, y, x + w, y, r);
-      ctx.closePath();
+      drawHead(u, u.x + dir * 6.4, u.y - 3.3, 1.9, null);
     }
 
     function drawCelebration(t) {
@@ -782,18 +996,17 @@
         if (u.state === "enter" && Math.abs(tx - u.x) < 2) u.state = "fight";
 
         if (u.kind === "jet") {
-          // patrulla en su mitad del cielo
-          const half = u.side === "defender" ? [20, f - 20] : [f + 20, W - 20];
-          if (u.state === "leave") {
-            u.x += SIDE_DIR[u.side] * -2.2 * step;
-            u.vdir = -1;
-          } else {
-            u.pt = (u.pt ?? Math.random() * 6) + 0.004 * dt * u.sway;
-            const nx = lerp(half[0], half[1], (Math.sin(u.pt) + 1) / 2);
-            u.vdir = Math.sign((nx - u.x) * SIDE_DIR[u.side]) || 1;
-            u.x = u.state === "enter" ? lerp(u.x, nx, 0.04 * step) : nx;
-            if (u.state === "enter" && Math.abs(nx - u.x) < 3) u.state = "fight";
-          }
+          // Pasadas de bombardeo: cruza el frente, se mete en el lado enemigo y da la vuelta.
+          const own = u.side === "defender" ? -1 : 1;
+          const lo = u.side === "defender" ? 30 : Math.max(30, f - W * 0.35);
+          const hi = u.side === "defender" ? Math.min(W - 30, f + W * 0.35) : W - 30;
+          if (u.state === "leave") u.heading = own;
+          else if (u.state === "enter") {
+            u.heading = -own;
+            if (u.x > lo && u.x < hi) u.state = "fight";
+          } else if (u.x <= lo) u.heading = 1;
+          else if (u.x >= hi) u.heading = -1;
+          u.x += u.heading * (u.state === "leave" ? 2.4 : 1.5) * step;
           u.y = u.skyY + Math.sin(t * 0.003 + u.phase) * 3;
         } else {
           const speed = (u.state === "leave" ? 0.9 : u.kind === "tank" ? 0.45 : 0.7) * step;
@@ -801,7 +1014,7 @@
         }
         u.recoil = Math.max(0, u.recoil - 0.12 * step);
         u.lunge = Math.max(0, u.lunge - 0.08 * step);
-        if (u.state === "leave" && (u.x < -35 || u.x > W + 35)) units.delete(u.id);
+        if (u.state === "leave" && (u.x < -45 || u.x > W + 45)) units.delete(u.id);
       }
 
       // orden: los de atrás primero
@@ -810,9 +1023,10 @@
       for (const u of list) {
         // Se escala alrededor de los pies (o del centro del avión).
         const ay = u.kind === "jet" ? u.y : groundY(u.x);
+        const us = S * (UNIT_SCALE[u.kind] ?? 1);
         ctx.save();
         ctx.translate(u.x, ay);
-        ctx.scale(S, S);
+        ctx.scale(us, us);
         ctx.translate(-u.x, -ay);
         if (u.kind === "tank") drawTank(u, t);
         else if (u.kind === "jet") drawJet(u, t);
@@ -825,24 +1039,49 @@
       // disparos
       shots = shots.filter((s) => {
         s.t += dt;
+        if (s.kind === "bomb") {
+          s.vy += 0.09 * step;
+          s.x += s.vx * step;
+          s.y += s.vy * step;
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(Math.atan2(s.vy, s.vx));
+          ctx.fillStyle = "#2d3236";
+          blob(0, 0, 3.4, 1.3);
+          ctx.fillStyle = "#555d63";
+          poly(-2.6, 0, -4.6, -1.7, -4.6, 1.7);
+          ctx.restore();
+          const gy = groundY(s.x);
+          if (s.y >= gy - 1) {
+            megaBoom(s.x, gy, s.crit, s.missed);
+            return false;
+          }
+          return s.x > -20 && s.x < W + 20;
+        }
         const k = clamp(s.t / s.dur, 0, 1);
-        const arc = s.kind === "shell" ? -Math.sin(k * Math.PI) * 22 : 0;
+        const arc = s.kind === "shell" ? -Math.sin(k * Math.PI) * 24 : s.kind === "missile" ? -Math.sin(k * Math.PI) * 6 : 0;
         const x = lerp(s.x0, s.x1, k);
         const y = lerp(s.y0, s.y1, k) + arc;
         if (s.kind === "bullet") {
-          const k0 = Math.max(0, k - 0.25);
-          ctx.strokeStyle = s.crit ? COLORS.crit : "rgba(255,236,190,0.85)";
+          const k0 = Math.max(0, k - (s.color === TRACER.sniper ? 0.45 : 0.25));
+          ctx.strokeStyle = s.crit ? COLORS.crit : s.color;
           ctx.lineWidth = s.crit ? 1.6 : 1;
           ctx.beginPath();
           ctx.moveTo(lerp(s.x0, s.x1, k0), lerp(s.y0, s.y1, k0));
           ctx.lineTo(x, y);
           ctx.stroke();
+        } else if (s.kind === "shell") {
+          ctx.fillStyle = "rgba(255,170,70,0.35)";
+          blob(x, y, 3.6, 3.6);
+          ctx.fillStyle = "#ffd690";
+          blob(x, y, 1.8, 1.8);
+          if (Math.random() < 0.5) particles.push({ type: "smoke", x, y, vx: 0, vy: -0.05, r: 1.4, life: 420, t: 0 });
         } else {
-          ctx.fillStyle = s.kind === "missile" ? "#e6e0cf" : "#f3d9a0";
-          ctx.beginPath();
-          ctx.arc(x, y, s.kind === "missile" ? 1.6 : 1.8, 0, Math.PI * 2);
-          ctx.fill();
-          if (s.kind === "missile") particles.push({ type: "smoke", x, y, vx: 0, vy: -0.05, r: 1.5, life: 380, t: 0 });
+          ctx.fillStyle = "#e9e4d6";
+          blob(x, y, 2, 0.9);
+          ctx.fillStyle = "#d34b3c";
+          blob(x + Math.sign(s.x1 - s.x0) * 1.6, y, 0.8, 0.8);
+          particles.push({ type: "smoke", x, y, vx: 0, vy: -0.05, r: 1.6, life: 500, t: 0 });
         }
         if (k >= 1) {
           if (s.missed) particles.push({ type: "dust", x: s.x1, y: groundY(s.x1), life: 400, t: 0 });
@@ -885,10 +1124,17 @@
           ctx.arc(p.x, p.y, p.r * (1 + k), 0, Math.PI * 2);
           ctx.fill();
         } else if (p.type === "dust") {
+          const g = p.big ? 3 : 1;
           ctx.fillStyle = `rgba(150,140,120,${0.5 * (1 - k)})`;
           ctx.beginPath();
-          ctx.ellipse(p.x, p.y - 1, 2 + 5 * k, 1 + 2 * k, 0, 0, Math.PI * 2);
+          ctx.ellipse(p.x, p.y - 1, (2 + 5 * k) * g, (1 + 2 * k) * g, 0, 0, Math.PI * 2);
           ctx.fill();
+        } else if (p.type === "ring") {
+          ctx.strokeStyle = `rgba(255,225,170,${0.6 * (1 - k)})`;
+          ctx.lineWidth = 1.5 * (1 - k) + 0.3;
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, p.r * k, p.r * k * 0.45, 0, 0, Math.PI * 2);
+          ctx.stroke();
         }
         return true;
       });
@@ -950,11 +1196,14 @@
   function simulate(seconds = 30, rate = 6) {
     clearInterval(simTimer);
     const weapons = ["rifle", "sniper", "sniper", "tank", "gun", "knife", "jet"];
-    const fake = Array.from({ length: 16 }, (_, i) => ({
-      user: `sim-${i}`,
-      side: i % 2 ? "attacker" : "defender",
-      weapon: weapons[i % weapons.length],
-    }));
+    const codes = { defender: ["pt", "es", "br", "ad"], attacker: ["ng", "fr", "de", "us"] };
+    const fake = Array.from({ length: 16 }, (_, i) => {
+      const side = i % 2 ? "attacker" : "defender";
+      const code = codes[side][i % 4];
+      // Jugadores inventados: país variado para ver los uniformes, sin pedir nada a la API.
+      users.set(`sim-${i}`, Promise.resolve({ username: `sim-${i}`, avatar: null, code }));
+      return { user: `sim-${i}`, side, weapon: weapons[i % weapons.length] };
+    });
     const end = Date.now() + seconds * 1000;
     simTimer = setInterval(() => {
       if (Date.now() > end) return clearInterval(simTimer);

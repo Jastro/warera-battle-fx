@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Banco de pruebas: imita el terreno de la página de batalla para ver la extensión sin el juego.
+     Servir la raíz del proyecto y abrir /tools/harness/battle/0123456789abcdef01234567.html -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Battle FX · banco de pruebas</title>
+<style>
+  body { margin: 0; background: #0d1416; color: #9fb6bc; font: 13px system-ui, sans-serif; }
+  .stage { width: 885px; margin: 200px auto 0; }
+  .bar { height: 52px; display: flex; }
+  .bar div:first-child { flex: 37; background: #1c2a2d; }
+  .bar div:last-child { flex: 63; background: #a4532d; }
+  p { text-align: center; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <svg viewBox="0 0 600 100" preserveAspectRatio="none" width="885" height="46">
+    <path d="M0 40 C 60 30, 120 44, 180 36 S 300 28, 360 38 S 480 44, 540 33 S 590 36, 600 38 L600 100 L0 100 Z" fill="rgb(13,20,22)"/>
+    <path d="M0 40 C 60 30, 120 44, 180 36 S 300 28, 360 38 S 480 44, 540 33 S 590 36, 600 38 L600 100 L0 100 Z" fill="rgb(16,26,28)" opacity="0.6"/>
+    <path d="M0 40 C 60 30, 120 44, 180 36 S 300 28, 360 38 S 480 44, 540 33 S 590 36, 600 38" fill="none" stroke="rgb(32,48,51)" stroke-width="2"/>
+  </svg>
+  <div class="bar"><div></div><div></div></div>
+  <p>__battleFx.simulate(60, 8) · __battleFx.celebrate("attacker")</p>
+</div>
+<script src="../../../src/flagColors.js"></script>
+<script src="../../../src/battlefx.js"></script>
+<script>setTimeout(() => window.__battleFx.simulate(120, 8), 1500);</script>
+</body>
+</html>

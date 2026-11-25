@@ -2,7 +2,8 @@
 
 Extensión de Chrome que dibuja la batalla en vivo encima del terreno de la página de batalla de WarEra:
 
-- Cada jugador que pega aparece en su lado como soldado (cuchillo, pistola, fusil o francotirador), tanque o avión, según el arma del golpe. Lleva su avatar de cabeza y la bandera de su país.
+- Cada jugador que pega aparece en su lado como soldado (cuchillo, pistola, fusil o francotirador), tanque o avión, según el arma del golpe. Lleva su avatar de cabeza, la bandera de su país y el uniforme con los colores de esa bandera.
+- Tanques y aviones, lo más caro del juego, salen más grandes. Los aviones hacen pasadas sobre el frente y, encima del enemigo, cada golpe es una bomba que cae y estalla; desde su lado lanzan misiles.
 - Dispara en cada golpe. Los críticos llevan fogonazo y número; los fallos se ven como tiros que no dan.
 - Si deja de pegar 45 s, se va del campo.
 - El frente se mueve con los puntos de la ronda (gana quien llega a 300).
@@ -30,3 +31,18 @@ Tras cambiar el código, pulsa el botón de recargar de la extensión en `chrome
 ## Ajustes
 
 Al principio de `src/battlefx.js`, en `CFG`: tiempo hasta que un soldado se va, máximo por bando, tamaño (`scale`), alto del lienzo, etc.
+
+## Colores de las banderas
+
+Las banderas del juego no permiten leer sus píxeles desde la página (no llevan CORS), así que los colores se sacan aparte y van en `src/flagColors.js`. Para regenerarlos (por ejemplo, si salen países nuevos en `tools/country-codes.txt`):
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install pillow==11.0.0
+.venv/bin/python tools/build_flag_colors.py
+```
+
+Necesita `rsvg-convert` para pasar los SVG a PNG.
+
+## Banco de pruebas
+
+`tools/harness/battle/0123456789abcdef01234567.html` imita el terreno del juego y lanza golpes simulados. Sirve la raíz del proyecto (`python3 -m http.server`) y ábrelo en el navegador.

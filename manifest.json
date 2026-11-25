@@ -6,7 +6,7 @@
   "content_scripts": [
     {
       "matches": ["https://app.warera.io/*"],
-      "js": ["src/battlefx.js"],
+      "js": ["src/flagColors.js", "src/battlefx.js"],
       "run_at": "document_start",
       "world": "MAIN"
     }
