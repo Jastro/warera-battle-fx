@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "WarEra Battle FX",
+  "version": "0.1.0",
+  "description": "Dibuja la batalla en vivo sobre el terreno: soldados, tanques y aviones de cada golpe, y la bandera del ganador.",
+  "content_scripts": [
+    {
+      "matches": ["https://app.warera.io/*"],
+      "js": ["src/battlefx.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}
