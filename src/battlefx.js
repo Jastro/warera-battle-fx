@@ -845,28 +845,12 @@
         u.honorDamage = it.value ?? 0;
         return u;
       });
-      // Separación según lo que mide cada nombre, para que se lean; los que no quepan entre
-      // la bandera y el borde no salen.
       await Promise.all(guard.map((u) => userInfo(u.id).then((info) => (u.info = u.info ?? info))));
       if (celebration !== c) return;
-      const widths = guard.map((u) => {
+      for (const u of guard) {
         ctx.font = honorFont(u);
-        return Math.max(ctx.measureText(honorLabel(u)).width, 20);
-      });
-      const room = W / 2 - 12;
-      let off = widths[0] / 2 + 10; // el primero, al lado del mástil sin que su nombre lo cruce
-      const kept = [];
-      guard.forEach((u, i) => {
-        if (i > 0) off += (widths[i - 1] + widths[i]) / 2 + 18;
-        if (i > 0 && off + widths[i] / 2 > room) {
-          units.delete(u.id);
-          return;
-        }
-        u.honorOffset = off;
-        kept.push(u);
-      });
-      guard.length = 0;
-      guard.push(...kept);
+        u.honorWidth = Math.max(ctx.measureText(honorLabel(u)).width, 20);
+      }
       // El número 1 pasa a ser quien planta la bandera; el provisional se va.
       if (c.hero !== guard[0]) {
         if (c.hero.state === "hero") c.hero.state = "leave";
@@ -876,6 +860,20 @@
     }
 
     const isHonor = (u) => (u.state === "hero" || u.state === "honor") && !!celebration;
+    // Separación según lo que mide cada nombre, para que se lean. Se recalcula en cada fotograma
+    // porque al abrir una batalla ya terminada el campo aún no tiene su ancho real; los que no
+    // quepan entre la bandera y el borde se ocultan hasta que haya sitio.
+    function layoutHonor(c) {
+      const room = W / 2 - 12;
+      let off = 0;
+      c.honor.forEach((u, i) => {
+        const w = u.honorWidth ?? 20;
+        off = i === 0 ? w / 2 + 10 : off + ((c.honor[i - 1].honorWidth ?? 20) + w) / 2 + 18;
+        u.honorOffset = off;
+        u.honorHidden = i > 0 && off + w / 2 > room;
+      });
+    }
+    const hiddenHonor = (u) => u.honorHidden && isHonor(u);
     // Adónde va cada uno: fuera, a su sitio junto a la bandera o a su hueco en el frente.
     function goalX(u) {
       if (u.state === "leave") return u.side === "defender" ? -40 : W + 40;
@@ -1266,7 +1264,7 @@
     }
 
     function drawHonorNames(c) {
-      const guard = c.honor.filter((u) => units.get(u.id) === u && Math.abs(u.x - goalX(u)) < 2);
+      const guard = c.honor.filter((u) => units.get(u.id) === u && !u.honorHidden && Math.abs(u.x - goalX(u)) < 2);
       if (!guard.length) return;
       const S = CFG.scale;
       ctx.textAlign = "center";
@@ -1311,6 +1309,7 @@
       const cx = W / 2;
       const hero = c.hero;
       const arrived = Math.abs(hero.x - goalX(hero)) < 2;
+      layoutHonor(c);
       drawHonorNames(c);
       if (arrived) c.pole = Math.min(1, c.pole + 0.012);
       if (c.pole <= 0) return;
@@ -1392,6 +1391,7 @@
       );
       const S = CFG.scale;
       for (const u of list) {
+        if (hiddenHonor(u)) continue;
         // Se escala alrededor de los pies (o del centro del avión); la fila de atrás, más arriba.
         const jet = u.kind === "jet";
         const ay = jet ? u.y : groundY(u.x);
