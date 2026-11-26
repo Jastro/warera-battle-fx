@@ -1,6 +1,10 @@
 # WBV — WarEra Battle Visualizer
 
-Extensión de navegador (Chrome, Brave, Edge y Firefox) que dibuja la batalla en vivo encima del terreno de la página de batalla de WarEra:
+Extensión de navegador (Chrome, Brave, Edge y Firefox) que dibuja la batalla en vivo encima del terreno de la página de batalla de WarEra. Es una herramienta no oficial, hecha por jugadores.
+
+Código: https://github.com/Jastro/warera-battle-fx
+
+Qué hace:
 
 - Cada jugador que pega aparece en su lado como soldado (cuchillo, pistola, fusil o francotirador), tanque o avión, según el arma del golpe. Lleva su avatar de cabeza, la bandera de su país y el uniforme con los colores de esa bandera.
 - Tanques y aviones, lo más caro del juego, salen más grandes. Los aviones hacen pasadas sobre el frente y, encima del enemigo, cada golpe es una bomba que cae y estalla; desde su lado lanzan misiles.

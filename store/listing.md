@@ -32,6 +32,8 @@ Privacy: WBV only reads what the battle page already receives. It does not colle
 
 WBV is a fan-made tool and is not affiliated with or endorsed by WarEra.
 
+Source code: https://github.com/Jastro/warera-battle-fx
+
 ### ES
 
 WBV convierte la pantalla de batalla de WarEra en un campo de batalla vivo, dibujado encima del propio terreno del juego.
@@ -48,6 +50,13 @@ Tiene niveles de calidad (Ultra, Alta, Media y Baja) para que vaya fluido en cua
 Privacidad: WBV solo lee lo que la página de batalla ya recibe. No recoge, guarda ni envía ningún dato, y no juega por ti ni hace nada con tu cuenta.
 
 WBV es una herramienta hecha por jugadores y no está afiliada a WarEra ni respaldada por ella.
+
+Código fuente: https://github.com/Jastro/warera-battle-fx
+
+## Enlaces
+
+- **Código fuente:** https://github.com/Jastro/warera-battle-fx
+- **Chrome:** campo «Homepage URL» de la ficha. **Firefox:** campo «Homepage» en Edit Product Page.
 
 ## Categoría
 
@@ -77,7 +86,7 @@ WBV es una herramienta hecha por jugadores y no está afiliada a WarEra ni respa
 
 ## Firefox (AMO): notas para el revisor
 
-> WBV draws an animation over the battle page of app.warera.io. The content script runs in the MAIN world because it needs to see the battle's realtime hit messages: it wraps `JSON.parse` and only inspects strings that start with `{"push"` (Centrifugo messages); it always returns the original parsed value unchanged. Other data comes from the game's own tRPC API with the page's session (read-only `get` procedures: battle, round, user, country, battle ranking). No data is collected or sent anywhere else. The code is not minified or bundled; `src/flagColors.js` is a generated table of flag colours (see the project's `tools/build_flag_colors.py`). Test page: any battle at https://app.warera.io/battle/<id> (requires a free WarEra account).
+> WBV draws an animation over the battle page of app.warera.io. The content script runs in the MAIN world because it needs to see the battle's realtime hit messages: it wraps `JSON.parse` and only inspects strings that start with `{"push"` (Centrifugo messages); it always returns the original parsed value unchanged. Other data comes from the game's own tRPC API with the page's session (read-only `get` procedures: battle, round, user, country, battle ranking). No data is collected or sent anywhere else. The code is not minified or bundled; `src/flagColors.js` is a generated table of flag colours (see `tools/build_flag_colors.py`). Source code: https://github.com/Jastro/warera-battle-fx Test page: any battle at https://app.warera.io/battle/<id> (requires a free WarEra account).
 
 **Licencia:** la que elijas (por ejemplo, «All Rights Reserved» o MIT).
 
