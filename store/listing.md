@@ -73,7 +73,7 @@ WBV es una herramienta hecha por jugadores y no está afiliada a WarEra ni respa
 - No uso ni transfiero datos de usuarios para fines ajenos al propósito único.
 - No uso ni transfiero datos de usuarios para determinar solvencia ni para préstamos.
 
-**URL de la política de privacidad:** la de `store/privacy.html` una vez publicada (ver README).
+**URL de la política de privacidad:** https://jastro.github.io/wbv-privacy/ (repo público Jastro/wbv-privacy; si cambias `store/privacy.html`, cópiala allí como `index.html`).
 
 ## Firefox (AMO): notas para el revisor
 
