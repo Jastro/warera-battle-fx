@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- WBV: bandera plantada en una colina con una explosión detrás. Diseño propio, sin el logo del juego. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2a30"/>
+      <stop offset="1" stop-color="#0c1417"/>
+    </linearGradient>
+    <radialGradient id="boom" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff1c2"/>
+      <stop offset="0.45" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#ff7a2f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="26" fill="url(#sky)"/>
+  <rect x="2.5" y="2.5" width="123" height="123" rx="25.5" fill="none" stroke="#3f5a61" stroke-width="3"/>
+  <!-- explosión -->
+  <circle cx="88" cy="58" r="30" fill="url(#boom)"/>
+  <path d="M88 34 L93 50 L109 46 L97 58 L110 70 L93 66 L88 82 L83 66 L66 70 L79 58 L67 46 L83 50 Z" fill="#ffd27a" opacity="0.9"/>
+  <!-- colina -->
+  <path d="M2 100 C 30 84, 52 82, 70 90 S 108 98, 126 86 L126 102 Q126 126 102 126 L26 126 Q2 126 2 102 Z" fill="#26372f"/>
+  <path d="M2 100 C 30 84, 52 82, 70 90 S 108 98, 126 86" fill="none" stroke="#7fa08c" stroke-width="3"/>
+  <!-- mástil y bandera -->
+  <rect x="40" y="22" width="5" height="66" rx="2" fill="#ece3cc"/>
+  <circle cx="42.5" cy="21" r="4" fill="#ece3cc"/>
+  <path d="M45 26 C 58 21, 66 33, 80 27 L80 55 C 66 61, 58 49, 45 54 Z" fill="#f0c25a"/>
+  <path d="M45 40 C 58 35, 66 47, 80 41 L80 55 C 66 61, 58 49, 45 54 Z" fill="#c98a2e"/>
+  <path d="M45 26 C 58 21, 66 33, 80 27 L80 55 C 66 61, 58 49, 45 54 Z" fill="none" stroke="#1a1310" stroke-width="2" stroke-linejoin="round"/>
+</svg>

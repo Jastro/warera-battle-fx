@@ -1,5 +1,5 @@
 /*
- * WarEra Battle FX — dibuja la batalla en vivo encima del terreno de la página de batalla.
+ * WBV (WarEra Battle Visualizer) — dibuja la batalla en vivo encima del terreno de la página de batalla.
  *
  * De dónde salen los datos:
  *   - Golpes: el juego los recibe por Centrifugo (canal `battleLastHits:<battleId>`) y los
@@ -20,7 +20,6 @@
 
   const CFG = {
     idleLeaveMs: 45_000, // sin pegar este tiempo → se va
-    maxPerSide: 14,
     pollMs: 12_000,
     extraHeight: 130, // alto del lienzo por encima del terreno
     pointsToWin: 300,
@@ -28,6 +27,39 @@
     scale: 1.5, // tamaño de soldados, tanques y aviones
     maxTexts: 10,
   };
+
+  // Textos en español o inglés según el idioma del navegador. El de la página no sirve:
+  // la web pone siempre lang="en" aunque el juego esté en español.
+  const LANG = /^es\b/i.test(navigator.languages?.[0] || navigator.language || "") ? "es" : "en";
+  const TEXT = {
+    es: {
+      quality: "Calidad",
+      qualityTitle: "Calidad de WBV: pulsa para cambiar (ultra → alta → media → baja)",
+      toggleTitle: "WBV: encender o apagar (Alt+B)",
+      miss: "fallo",
+      winners: "Vencedores",
+      levels: { baja: "Baja", media: "Media", alta: "Alta", ultra: "Ultra" },
+    },
+    en: {
+      quality: "Quality",
+      qualityTitle: "WBV quality: click to change (ultra → high → medium → low)",
+      toggleTitle: "WBV: turn on or off (Alt+B)",
+      miss: "miss",
+      winners: "Winners",
+      levels: { baja: "Low", media: "Medium", alta: "High", ultra: "Ultra" },
+    },
+  };
+  const tr = (key) => (TEXT[LANG][key] ?? TEXT.en[key]);
+
+  // Calidad según el ordenador: cuántos soldados por bando, cuánto humo y partículas,
+  // resolución del lienzo y fotogramas por segundo. Se elige con el botón junto a FX.
+  const QUALITY = {
+    baja: { maxPerSide: 6, particles: 120, smoke: 0.3, ambient: false, dpr: 1, slices: 3, fps: 30 },
+    media: { maxPerSide: 12, particles: 250, smoke: 0.65, ambient: true, dpr: 1.5, slices: 5, fps: 60 },
+    alta: { maxPerSide: 22, particles: 450, smoke: 1, ambient: true, dpr: 3, slices: 8, fps: 60 },
+    ultra: { maxPerSide: 36, particles: 700, smoke: 1, ambient: true, dpr: 3, slices: 8, fps: 60 },
+  };
+  const QUALITY_ORDER = ["ultra", "alta", "media", "baja"];
 
   const COLORS = {
     defender: { body: "#8fa9b2", dark: "#5f7880", text: "#cfe3ea", shadow: "rgba(143,169,178,0.32)" },
@@ -72,7 +104,6 @@
     sniper: { body: "#7d8c4c", scope: "#1d2224", glint: "#9fe0ff" },
   };
   const TANK = { hull: "#66744a", turret: "#76855a", dark: "#454f33" };
-  const JET = { body: "#b4c0ca", wing: "#99a7b3", dark: "#76838f" };
   const TRACER = { gun: "rgba(255,214,120,0.95)", rifle: "rgba(255,238,190,0.9)", sniper: "rgba(185,235,255,0.95)" };
 
   const hexRgb = (h) => {
@@ -277,29 +308,68 @@
   const toggle = document.createElement("button");
   toggle.id = "battlefx-toggle";
   toggle.type = "button";
-  toggle.title = "Battle FX (Alt+B)";
+  toggle.title = tr("toggleTitle");
   Object.assign(toggle.style, {
     position: "fixed",
     zIndex: "41",
     display: "none",
-    font: "600 10px/1 system-ui, sans-serif",
-    letterSpacing: "0.04em",
-    padding: "3px 6px",
-    borderRadius: "4px",
-    border: "1px solid #2c4044",
-    background: "#0d1416cc",
-    color: "#9fb6bc",
+    font: "700 11px/1 system-ui, sans-serif",
+    letterSpacing: "0.06em",
+    padding: "5px 9px",
+    borderRadius: "999px",
+    borderWidth: "1px",
+    borderStyle: "solid",
     cursor: "pointer",
+    transition: "background 0.15s, box-shadow 0.15s, color 0.15s",
   });
 
   let enabled = store.get("battlefx:on", true);
   function setEnabled(v) {
     enabled = v;
     store.set("battlefx:on", v);
-    toggle.textContent = v ? "FX ●" : "FX ○";
+    // Encendido: verde con brillo; apagado: gris apagado.
+    toggle.textContent = v ? "● WBV ON" : "○ WBV OFF";
+    Object.assign(
+      toggle.style,
+      v
+        ? { background: "#17603b", borderColor: "#3fdc8a", color: "#eafff3", boxShadow: "0 0 8px rgba(63,220,138,0.55)" }
+        : { background: "#151b1dee", borderColor: "#3a4649", color: "#7d8b8f", boxShadow: "none" },
+    );
+    toggle.setAttribute("aria-pressed", String(v));
     if (!v) scene.clear();
   }
   toggle.addEventListener("click", () => setEnabled(!enabled));
+
+  const qualityBtn = document.createElement("button");
+  qualityBtn.id = "battlefx-quality";
+  qualityBtn.type = "button";
+  qualityBtn.title = tr("qualityTitle");
+  Object.assign(qualityBtn.style, {
+    position: "fixed",
+    zIndex: "41",
+    display: "none",
+    font: "700 11px/1 system-ui, sans-serif",
+    letterSpacing: "0.04em",
+    padding: "5px 9px",
+    borderRadius: "999px",
+    border: "1px solid #3a5a66",
+    background: "#122027ee",
+    color: "#a9d4e2",
+    cursor: "pointer",
+  });
+  let qualityName = QUALITY[store.get("battlefx:quality", "alta")] ? store.get("battlefx:quality", "alta") : "alta";
+  let Q = QUALITY[qualityName];
+  function setQuality(name) {
+    if (!QUALITY[name]) return;
+    qualityName = name;
+    Q = QUALITY[name];
+    store.set("battlefx:quality", name);
+    qualityBtn.textContent = `${tr("quality")}: ${tr("levels")[name]}`;
+    scene.trim();
+  }
+  qualityBtn.addEventListener("click", () => {
+    setQuality(QUALITY_ORDER[(QUALITY_ORDER.indexOf(qualityName) + 1) % QUALITY_ORDER.length]);
+  });
   const onKey = (e) => {
     if (e.altKey && (e.key === "b" || e.key === "B")) setEnabled(!enabled);
   };
@@ -309,6 +379,7 @@
     if (!document.body) return;
     if (!canvas.isConnected) document.body.appendChild(canvas);
     if (!toggle.isConnected) document.body.appendChild(toggle);
+    if (!qualityBtn.isConnected) document.body.appendChild(qualityBtn);
   }
 
   let terrainSvg = null;
@@ -362,6 +433,58 @@
     return lerp(ys[lo], ys[hi], t) + 1;
   }
 
+  // Contador de espectadores (el ojo con el número) de la columna central de la batalla:
+  // los botones van justo debajo, en el hueco que hay antes del marcador de rondas. Se busca
+  // por forma, no por texto ni clases (cambian con el idioma y con cada versión de la web):
+  // una columna cuyo primer hijo es la fila de 3 botones y el tercero es solo un número.
+  // En una batalla terminada no hay contador: entonces se usa el estado («Iniciado 1d»),
+  // que es el segundo hijo de esa misma columna.
+  let viewersEl = null;
+  let viewersCheckedAt = -Infinity;
+  function findViewers() {
+    if (viewersEl?.isConnected && viewersEl.getBoundingClientRect().width > 0) return viewersEl;
+    if (now() - viewersCheckedAt < 1000) return null;
+    viewersCheckedAt = now();
+    viewersEl = null;
+    for (const row of document.querySelectorAll("div")) {
+      if (row.children.length !== 3 || row.querySelectorAll("button").length !== 3) continue;
+      const col = row.parentElement;
+      if (!col || col.firstElementChild !== row || col.children.length < 3) continue;
+      const chip = col.children[2];
+      const status = col.children[1];
+      if (/^\d+$/.test(chip.textContent.trim()) && chip.getBoundingClientRect().width > 0) {
+        viewersEl = chip;
+        break;
+      }
+      if (status.getBoundingClientRect().width > 0) {
+        viewersEl = status;
+        break;
+      }
+    }
+    return viewersEl;
+  }
+
+  function placeButtons(r) {
+    const gap = 6;
+    const qw = enabled ? qualityBtn.offsetWidth : 0;
+    const total = toggle.offsetWidth + (qw ? gap + qw : 0);
+    const chip = findViewers();
+    let left;
+    let top;
+    if (chip) {
+      const c = chip.getBoundingClientRect();
+      left = c.left + c.width / 2 - total / 2;
+      top = c.bottom + 6;
+    } else {
+      left = r.left + 34;
+      top = r.bottom - 24;
+    }
+    toggle.style.left = `${left}px`;
+    toggle.style.top = `${top}px`;
+    qualityBtn.style.left = `${left + toggle.offsetWidth + gap}px`;
+    qualityBtn.style.top = `${top}px`;
+  }
+
   let W = 0;
   let H = 0;
   function layout() {
@@ -370,6 +493,7 @@
     if (!show) {
       canvas.style.display = "none";
       toggle.style.display = "none";
+      qualityBtn.style.display = "none";
       return false;
     }
     const r = svg.getBoundingClientRect();
@@ -381,9 +505,9 @@
     canvas.style.width = `${r.width}px`;
     canvas.style.height = `${height}px`;
     toggle.style.display = "block";
-    toggle.style.left = `${r.left + 34}px`;
-    toggle.style.top = `${r.bottom - 18}px`;
-    const dpr = window.devicePixelRatio || 1;
+    qualityBtn.style.display = enabled ? "block" : "none";
+    placeButtons(r);
+    const dpr = Math.min(window.devicePixelRatio || 1, Q.dpr);
     if (canvas.width !== Math.round(r.width * dpr) || canvas.height !== Math.round(height * dpr)) {
       canvas.width = Math.round(r.width * dpr);
       canvas.height = Math.round(height * dpr);
@@ -425,9 +549,62 @@
       return rand(0, 0.3); // cuchillo, pistola, puños
     }
 
-    function targetX(u) {
+    // Sitio de cada uno en el suelo. Cada unidad quiere estar a cierta distancia del frente
+    // según su arma (desiredX); aquí se reparten en fila desde el frente hacia atrás para que
+    // nadie se monte encima de otro. Si no caben, se aprietan todos por igual.
+    const unitWidth = (u) => (u.kind === "tank" ? 52 : u.kind === "sniper" ? 22 : 17);
+    const twoRows = { defender: false, attacker: false };
+    function arrange() {
       const f = front();
-      const gap = 26;
+      const margin = 18;
+      for (const side of ["defender", "attacker"]) {
+        const away = side === "defender" ? -1 : 1;
+        const items = [...units.values()]
+          .filter((u) => u.side === side && u.kind !== "jet" && (u.state === "fight" || u.state === "enter"))
+          .map((u) => ({ u, d: Math.abs(desiredX(u) - f), w: unitWidth(u) }))
+          .sort((a, b) => a.d - b.d || (a.u.id < b.u.id ? -1 : 1));
+        const room = side === "defender" ? f - margin : W - margin - f;
+        // Si en una fila no caben sin apretarse, se abre una fila de atrás (más arriba y algo
+        // más pequeña, como si estuviera más lejos). Cada uno se queda en su fila y los nuevos
+        // van a la que tenga menos gente; se vuelve a una fila cuando sobra bastante sitio.
+        const need = items.reduce((sum, it) => sum + it.w, 0);
+        if (need > room * 0.9) twoRows[side] = true;
+        else if (need < room * 0.65) twoRows[side] = false;
+        let rows = [items];
+        if (twoRows[side]) {
+          const load = [0, 0];
+          for (const it of items) if (it.u.row === 0 || it.u.row === 1) load[it.u.row] += it.w;
+          for (const it of items) {
+            if (it.u.row !== 0 && it.u.row !== 1) {
+              it.u.row = load[1] < load[0] ? 1 : 0;
+              load[it.u.row] += it.w;
+            }
+          }
+          rows = [items.filter((it) => it.u.row === 0), items.filter((it) => it.u.row === 1)];
+        } else {
+          for (const it of items) it.u.row = 0;
+        }
+        rows.forEach((row) => {
+          for (let i = 1; i < row.length; i++) {
+            const prev = row[i - 1];
+            row[i].d = Math.max(row[i].d, prev.d + (prev.w + row[i].w) / 2);
+          }
+          const last = row[row.length - 1];
+          const k = last && last.d > room ? room / last.d : 1;
+          for (const it of row) it.u.slotX = f + away * it.d * k;
+        });
+      }
+    }
+    // Fila de atrás: cuánto sube y cuánto encoge.
+    const ROW_LIFT = 8;
+    const ROW_SCALE = 0.8;
+    const rowLift = (u) => (u.rowT ?? 0) * ROW_LIFT;
+    const rowScale = (u) => 1 - (u.rowT ?? 0) * (1 - ROW_SCALE);
+    const targetX = (u) => u.slotX ?? desiredX(u);
+
+    function desiredX(u) {
+      const f = front();
+      const gap = u.kind === "knife" || u.kind === "fist" ? 9 : 26; // el cuerpo a cuerpo, pegado al frente
       const margin = 18;
       if (u.side === "defender") return lerp(f - gap, margin, u.depth);
       return lerp(f + gap, W - margin, u.depth);
@@ -449,19 +626,50 @@
         damage: 0,
         info: null,
         alpha: 1,
-        // aviones: altura y vaivén propios
-        skyY: rand(28, 58),
+        // aviones: carril de vuelo (se asigna al dibujar) y velocidad propia
+        lane: null,
         heading: SIDE_DIR[side],
-        sway: rand(0.4, 0.8),
+        speed: rand(0.85, 1.15),
       };
       units.set(userId, u);
       userInfo(userId).then((info) => (u.info = info));
-      // Si un bando pasa del máximo, se va el que lleve más tiempo sin pegar.
-      const mine = [...units.values()].filter((v) => v.side === side && v.state !== "leave");
-      if (mine.length > CFG.maxPerSide) {
-        mine.sort((a, b) => a.lastHitAt - b.lastHitAt)[0].state = "leave";
-      }
+      trim();
       return u;
+    }
+
+    // Si un bando pasa del máximo, se van los que lleven más tiempo sin pegar.
+    function trim() {
+      for (const side of ["defender", "attacker"]) {
+        const mine = [...units.values()].filter((v) => v.side === side && v.state !== "leave" && v.state !== "hero" && v.state !== "honor");
+        mine.sort((a, b) => a.lastHitAt - b.lastHitAt);
+        for (let i = 0; i < mine.length - Q.maxPerSide; i++) mine[i].state = "leave";
+      }
+    }
+
+    // El humo es lo que más pesa: en calidad baja y media se suelta solo una parte.
+    function smoke(p) {
+      if (Math.random() < Q.smoke) particles.push(p);
+    }
+
+    // Carriles de vuelo: el cielo se reparte en franjas y los bandos se alternan (defensor en
+    // las pares, atacante en las impares), así los aviones de uno y otro nunca van a la misma
+    // altura. Dentro de un bando, cada avión nuevo va al carril con menos aviones.
+    const LANE_GAP = 22;
+    function jetLanes() {
+      const top = 46;
+      const lowest = ground.ys.length ? Math.min(...ground.ys) : H - 20;
+      const bottom = Math.max(top + LANE_GAP, lowest - 50); // que no baje hasta las cabezas
+      const n = Math.max(2, Math.floor((bottom - top) / LANE_GAP) + 1);
+      return Array.from({ length: n }, (_, i) => top + i * LANE_GAP);
+    }
+    function jetLaneY(u) {
+      const lanes = jetLanes();
+      const mine = lanes.map((_, i) => i).filter((i) => i % 2 === (u.side === "defender" ? 0 : 1));
+      if (u.lane == null || !mine.includes(u.lane)) {
+        const used = (i) => [...units.values()].filter((v) => v !== u && v.kind === "jet" && v.lane === i).length;
+        u.lane = mine.reduce((best, i) => (used(i) < used(best) ? i : best), mine[0]);
+      }
+      return lanes[u.lane];
     }
 
     // Boca del arma en coordenadas del lienzo; mismas medidas que drawArms/drawTank/drawJet.
@@ -469,11 +677,12 @@
       const dir = SIDE_DIR[u.side];
       const S = CFG.scale * (UNIT_SCALE[u.kind] ?? 1);
       if (u.kind === "jet") return { x: u.x - (u.heading ?? dir) * 1 * S, y: u.y + 3 * S };
-      const gy = groundY(u.x);
-      if (u.kind === "tank") return { x: u.x + dir * 20 * S, y: gy - 13.6 * S };
+      const gy = groundY(u.x) - rowLift(u);
+      const R = S * rowScale(u);
+      if (u.kind === "tank") return { x: u.x + dir * 20 * R, y: gy - 13.6 * R };
       const shY = -18 + (u.kneel ? 3.5 : 0);
       const tip = { rifle: [10.5, 3], sniper: [14.5, 2.9], gun: [9, 1.9], knife: [11, 2.9] }[u.kind] ?? [7, 2.4];
-      return { x: u.x + dir * tip[0] * S, y: gy + (shY + tip[1]) * S };
+      return { x: u.x + dir * tip[0] * R, y: gy + (shY + tip[1]) * R };
     }
 
     function pickTarget(side) {
@@ -497,15 +706,39 @@
       u.lastHitAt = now();
       u.damage += h.damages ?? 0;
       if (u.state === "leave") u.state = "fight";
-
-      const from = muzzle(u);
-      const to = pickTarget(side);
-      if (u.kind === "jet") to.y = groundY(to.x) - 2;
+      u.nextAmbient = now() + ambientDelay(u);
       const missed = !!h.isMissed;
       const crit = !!h.isCriticalHit;
+      fire(u, crit, missed);
+      // Solo los críticos y los fallos llevan número: con 20 golpes por segundo, todos juntos no se leen.
+      if (crit || missed || kind === "jet") {
+        texts.push({
+          x: u.x + rand(-6, 6),
+          y: (u.kind === "jet" ? u.y : groundY(u.x)) - 34 * CFG.scale,
+          text: missed ? tr("miss") : `${fmt(h.damages ?? 0)}${crit ? "!" : ""}`,
+          color: missed ? COLORS.miss : crit ? COLORS.crit : "#ffe2b0",
+          size: missed ? 9 : 11,
+          t: 0,
+        });
+        if (texts.length > CFG.maxTexts) texts.shift();
+      }
+    }
+
+    // Entre golpe y golpe de verdad, el que está en el frente sigue disparando de vez en
+    // cuando (sin número) para que no se quede plantado.
+    function ambientDelay(u) {
+      return u.kind === "jet" ? rand(3500, 6000) : u.kind === "tank" ? rand(2200, 4000) : u.kind === "knife" || u.kind === "fist" ? rand(2000, 4000) : rand(900, 2600);
+    }
+
+    function fire(u, crit, missed) {
+      const side = u.side;
+      const kind = u.kind;
+      const from = muzzle(u);
+      const to = pickTarget(side);
+      if (kind === "jet") to.y = groundY(to.x) - 2;
 
       if (kind === "knife" || kind === "fist") {
-        u.lunge = 1;
+        if (u.lunge < 0.35) u.lunge = 1; // no corta una estocada a medias
         sparks(from.x, from.y, crit ? 10 : 4, crit ? COLORS.crit : "#e8e2d0");
       } else if (kind === "jet") {
         // Encima del enemigo suelta una bomba; desde su lado, un misil.
@@ -521,7 +754,7 @@
         u.recoil = 1;
         const tank = kind === "tank";
         flash(from.x, from.y, tank ? 10 : kind === "sniper" ? 5 : 4);
-        if (tank) particles.push({ type: "smoke", x: from.x, y: from.y, vx: SIDE_DIR[side] * 0.2, vy: -0.2, r: 3, life: 700, t: 0 });
+        if (tank) smoke({ type: "smoke", x: from.x, y: from.y, vx: SIDE_DIR[side] * 0.2, vy: -0.2, r: 3, life: 700, t: 0 });
         shots.push({
           kind: tank ? "shell" : "bullet",
           color: TRACER[kind] ?? TRACER.rifle,
@@ -535,18 +768,6 @@
           missed,
           side,
         });
-      }
-      // Solo los críticos y los fallos llevan número: con 20 golpes por segundo, todos juntos no se leen.
-      if (crit || missed || kind === "jet") {
-        texts.push({
-          x: u.x + rand(-6, 6),
-          y: (u.kind === "jet" ? u.y : groundY(u.x)) - 34 * CFG.scale,
-          text: missed ? "fallo" : `${fmt(h.damages ?? 0)}${crit ? "!" : ""}`,
-          color: missed ? COLORS.miss : crit ? COLORS.crit : "#ffe2b0",
-          size: missed ? 9 : 11,
-          t: 0,
-        });
-        if (texts.length > CFG.maxTexts) texts.shift();
       }
     }
 
@@ -569,7 +790,7 @@
       particles.push({ type: "boom", x, y: y - 3, r: crit ? 26 : 20, life: 700, t: 0 });
       particles.push({ type: "ring", x, y: y - 2, r: crit ? 46 : 34, life: 520, t: 0 });
       for (let i = 0; i < 8; i++) {
-        particles.push({ type: "smoke", x: x + rand(-8, 8), y: y - rand(2, 10), vx: rand(-0.2, 0.2), vy: rand(-0.6, -0.25), r: rand(5, 9), life: rand(1400, 2400), t: 0 });
+        smoke({ type: "smoke", x: x + rand(-8, 8), y: y - rand(2, 10), vx: rand(-0.2, 0.2), vy: rand(-0.6, -0.25), r: rand(5, 9), life: rand(1400, 2400), t: 0 });
       }
       sparks(x, y - 3, crit ? 22 : 14, crit ? COLORS.crit : "#ffcf80");
     }
@@ -577,7 +798,7 @@
       particles.push({ type: "boom", x, y, r: big ? 15 : 8, life: big ? 560 : 360, t: 0 });
       if (big) particles.push({ type: "ring", x, y, r: 22, life: 380, t: 0 });
       for (let i = 0; i < (big ? 6 : 3); i++) {
-        particles.push({ type: "smoke", x: x + rand(-4, 4), y: y - rand(0, 4), vx: rand(-0.15, 0.15), vy: rand(-0.35, -0.1), r: rand(3, 6), life: rand(900, 1600), t: 0 });
+        smoke({ type: "smoke", x: x + rand(-4, 4), y: y - rand(0, 4), vx: rand(-0.15, 0.15), vy: rand(-0.35, -0.1), r: rand(3, 6), life: rand(900, 1600), t: 0 });
       }
       sparks(x, y, big ? 8 : 4, big ? COLORS.crit : "#f0c27a");
     }
@@ -594,7 +815,72 @@
         hero.info = { username: "", avatar: null, code: battle.sides[side].code };
       }
       hero.state = "hero";
-      celebration = { side, at: now(), final, hero, pole: 0 };
+      hero.row = 0; // el que planta la bandera, en primera fila
+      hero.honorRank = 0;
+      celebration = { side, at: now(), final, hero, pole: 0, honor: [] };
+      if (final) loadHonorGuard(side, celebration);
+    }
+
+    // Batalla ganada: los que más daño hicieron del bando ganador forman en fila junto a la
+    // bandera, firmes y saludando, con su nombre encima. El primero es el que la planta.
+    const HONOR_SIZE = 5;
+    const honorLabel = (u) => `${u.honorRank === 0 ? "★ " : ""}${u.info?.username ?? ""}`;
+    const honorFont = (u) => `700 ${u.honorRank === 0 ? 11 : 10}px system-ui, sans-serif`;
+    async function loadHonorGuard(side, c) {
+      let items = [];
+      try {
+        const r = await api("battleRanking.getRanking", { battleId: battle.id, dataType: "damage", type: "user", side, limit: HONOR_SIZE });
+        items = (r?.items ?? []).filter((it) => typeof it?.user === "string");
+      } catch (e) {
+        console.debug("[battlefx] ranking", e);
+      }
+      if (celebration !== c || !items.length) return;
+      const guard = items.slice(0, HONOR_SIZE).map((it, i) => {
+        let u = units.get(it.user);
+        if (!u || u.side !== side) u = spawn(it.user, side, "rifle");
+        u.kind = "rifle"; // sin armas al saludar; si venía en tanque o avión, se baja
+        u.state = i === 0 ? "hero" : "honor";
+        u.row = 0;
+        u.honorRank = i;
+        u.honorDamage = it.value ?? 0;
+        return u;
+      });
+      // Separación según lo que mide cada nombre, para que se lean; los que no quepan entre
+      // la bandera y el borde no salen.
+      await Promise.all(guard.map((u) => userInfo(u.id).then((info) => (u.info = u.info ?? info))));
+      if (celebration !== c) return;
+      const widths = guard.map((u) => {
+        ctx.font = honorFont(u);
+        return Math.max(ctx.measureText(honorLabel(u)).width, 20);
+      });
+      const room = W / 2 - 12;
+      let off = widths[0] / 2 + 10; // el primero, al lado del mástil sin que su nombre lo cruce
+      const kept = [];
+      guard.forEach((u, i) => {
+        if (i > 0) off += (widths[i - 1] + widths[i]) / 2 + 18;
+        if (i > 0 && off + widths[i] / 2 > room) {
+          units.delete(u.id);
+          return;
+        }
+        u.honorOffset = off;
+        kept.push(u);
+      });
+      guard.length = 0;
+      guard.push(...kept);
+      // El número 1 pasa a ser quien planta la bandera; el provisional se va.
+      if (c.hero !== guard[0]) {
+        if (c.hero.state === "hero") c.hero.state = "leave";
+        c.hero = guard[0];
+      }
+      c.honor = guard;
+    }
+
+    const isHonor = (u) => (u.state === "hero" || u.state === "honor") && !!celebration;
+    // Adónde va cada uno: fuera, a su sitio junto a la bandera o a su hueco en el frente.
+    function goalX(u) {
+      if (u.state === "leave") return u.side === "defender" ? -40 : W + 40;
+      if (isHonor(u)) return W / 2 - SIDE_DIR[u.side] * (u.honorOffset ?? 8);
+      return targetX(u);
     }
 
     function clear() {
@@ -691,20 +977,24 @@
       }
     }
 
-    function drawSmallFlag(code, x, y, dir, t) {
+    function drawSmallFlag(code, x, y, dir, t, size = 1) {
       const f = flag(code);
-      line(x, y, x, y - 12, 0.8, "#cfc6b2");
+      const poleH = 12 * size;
+      line(x, y, x, y - poleH, 0.8 * Math.sqrt(size), "#cfc6b2");
       if (!f) return;
       // Ondea hacia atrás: la tela sale del mástil en sentido contrario a donde mira.
-      const w = 9;
-      const h = 6;
-      const slices = 6;
+      const w = 9 * size;
+      const h = 6 * size;
+      const slices = Q.slices;
       const x0 = dir === 1 ? x - w : x;
       for (let i = 0; i < slices; i++) {
         const away = dir === 1 ? 1 - i / slices : i / slices;
-        const off = Math.sin(t * 0.008 + i * 0.9) * 0.9 * away;
-        ctx.drawImage(f, (i * 90) / slices, 0, 90 / slices, 60, x0 + (i * w) / slices, y - 12 + off, w / slices + 0.3, h);
+        const off = Math.sin(t * 0.008 + i * 0.9) * 0.9 * size * away;
+        ctx.drawImage(f, (i * 90) / slices, 0, 90 / slices, 60, x0 + (i * w) / slices, y - poleH + off, w / slices + 0.3, h);
       }
+      ctx.strokeStyle = "rgba(0,0,0,0.35)";
+      ctx.lineWidth = 0.4;
+      ctx.strokeRect(x0, y - poleH, w, h);
     }
 
     function boot(x, y, dir) {
@@ -767,23 +1057,25 @@
       } else {
         // puños
         limb(x - dir * 0.6, shY + 1.6, x + dir * 1.6, shY + 4.6, x + dir * 4, shY + 3, 1.7, sleeveBack);
-        limb(x + dir * 0.8, shY + 1.6, x + dir * 3.6, shY + 4.2, x + dir * 6.4 + u.lunge * dir * 2, shY + 2.4, 1.7, sleeve);
+        limb(x + dir * 0.8, shY + 1.6, x + dir * 3.6, shY + 4.2, x + dir * 6.4 + Math.sin(u.lunge * Math.PI) * dir * 2, shY + 2.4, 1.7, sleeve);
         ctx.fillStyle = glove;
         blob(x + dir * 4, shY + 3, 1, 1);
-        blob(x + dir * 6.4 + u.lunge * dir * 2, shY + 2.4, 1, 1);
+        blob(x + dir * 6.4 + Math.sin(u.lunge * Math.PI) * dir * 2, shY + 2.4, 1, 1);
       }
     }
 
     function drawInfantry(u, t) {
       const dir = SIDE_DIR[u.side];
       const pal = palette(u);
-      const walking = u.state === "enter" || u.state === "leave" || Math.abs(targetX(u) - u.x) > 1.5;
+      const walking = u.state === "enter" || u.state === "leave" || Math.abs(goalX(u) - u.x) > 1.5;
       const gy = groundY(u.x);
-      u.kneel = u.kind === "sniper" && !walking;
+      // Firme y saludando: ya junto a la bandera, quieto, sin arma.
+      const saluting = isHonor(u) && !walking;
+      u.kneel = u.kind === "sniper" && !walking && !saluting;
       const cyc = t * 0.018 + u.phase;
       const sw = walking ? Math.sin(cyc) : 0;
-      const bob = walking ? Math.abs(Math.cos(cyc)) * 0.8 : Math.sin(t * 0.004 + u.phase) * 0.3;
-      const x = u.x + u.lunge * 5 * dir;
+      const bob = walking ? Math.abs(Math.cos(cyc)) * 0.8 : saluting ? 0 : Math.sin(t * 0.004 + u.phase) * 0.3;
+      const x = u.x + Math.sin(u.lunge * Math.PI) * 3 * dir; // estocada: avanza y vuelve sin saltos
       const hipY = gy - 10 + (u.kneel ? 3.5 : 0) - bob;
       const shY = hipY - 8;
 
@@ -828,9 +1120,22 @@
       line(x - dir * 2.3, shY + 1.4, x + dir * 2, hipY - 0.9, 0.7, shade(pal.torso, -0.4));
       line(x - 1.4, shY + 0.6, x + 1.4, shY + 0.6, 0.8, pal.accent);
 
-      drawArms(u, x, shY, dir, pal);
+      if (saluting) {
+        // brazo de atrás pegado al cuerpo
+        limb(x - dir * 0.6, shY + 1.6, x - dir * 0.9, shY + 5, x - dir * 0.6, shY + 8.2, 1.6, shade(pal.torso, -0.32));
+        ctx.fillStyle = "#2a2622";
+        blob(x - dir * 0.6, shY + 8.4, 0.9, 0.9);
+      } else {
+        drawArms(u, x, shY, dir, pal);
+      }
       line(x + dir * 0.3, shY, x + dir * 0.4, shY - 1, 1.4, "#c9b79c");
       drawHead(u, x + dir * 0.4, shY - 3.6, 3.9, pal.helmet);
+      if (saluting) {
+        // saludo: codo hacia fuera y la mano en el ala del casco
+        limb(x + dir * 0.8, shY + 1.6, x + dir * 4.2, shY - 0.4, x + dir * 2.6, shY - 5.4, 1.7, shade(pal.torso, -0.1));
+        ctx.fillStyle = "#2a2622";
+        blob(x + dir * 2.6, shY - 5.5, 1, 0.8);
+      }
     }
 
     function drawTank(u, t) {
@@ -878,15 +1183,17 @@
       ctx.fillRect(18.2 - rc, -14.8, 2.4, 2.3);
       ctx.fillRect(-3.8, -16.2, 4.2, 1);
       ctx.restore();
-      const f = flag(u.info?.code);
-      if (f) ctx.drawImage(f, x + dir * 0.6 - 2.9, gy - 14.6 + shake, 5.8, 3.8);
+      // Antena en la trasera de la torreta con la bandera grande, que se vea de lejos.
+      drawSmallFlag(u.info?.code, x - dir * 5.2, gy - 15 + shake, dir, t, 1.35);
       drawHead(u, x - dir * 1.7, gy - 18.8 + shake, 2.9, pal.helmet);
     }
 
     function drawJet(u, t) {
       const dir = u.heading ?? SIDE_DIR[u.side];
+      // Pintado entero con los colores del país, como el uniforme: fuselaje del primer color,
+      // alas del segundo y la cola del tercero. Un borde oscuro lo separa del cielo.
       const pal = palette(u);
-      const J = JET;
+      const edge = "rgba(0,0,0,0.6)";
       ctx.save();
       ctx.translate(u.x, u.y);
       ctx.scale(dir, 1);
@@ -898,10 +1205,10 @@
       ctx.fillStyle = "rgba(255,235,150,0.9)";
       poly(-13, -0.5, -13 - fl * 0.5, 0, -13, 0.5);
       // ala del fondo
-      ctx.fillStyle = J.dark;
+      ctx.fillStyle = shade(pal.pants, -0.3);
       poly(2, -0.6, -6, -5.2, -8.6, -5.2, -5, -0.6);
       // fuselaje
-      ctx.fillStyle = J.body;
+      ctx.fillStyle = pal.torso;
       ctx.beginPath();
       ctx.moveTo(15.5, 0.4);
       ctx.quadraticCurveTo(10, -2.6, 4, -2.3);
@@ -911,12 +1218,18 @@
       ctx.lineTo(-10, 2);
       ctx.lineTo(8, 2);
       ctx.quadraticCurveTo(12.5, 1.7, 15.5, 0.4);
+      ctx.closePath();
       ctx.fill();
-      line(-11, 0.3, 9, 0.3, 0.5, J.dark);
-      // deriva con los colores del país
-      ctx.fillStyle = pal.torso;
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+      line(-11, 0.3, 9, 0.3, 0.5, shade(pal.torso, -0.35));
+      // deriva
+      ctx.fillStyle = pal.accent;
       poly(-8, -1.9, -12.4, -7.8, -14.3, -7.8, -12.8, -1.5);
-      line(-10.3, -4.4, -13.4, -4.4, 1.1, pal.pants);
+      ctx.strokeStyle = edge;
+      ctx.stroke();
+      line(-10.3, -4.4, -13.4, -4.4, 1.1, pal.torso);
       // cabina
       ctx.fillStyle = "#24475f";
       blob(6.6, -2.2, 3.3, 1.4);
@@ -928,14 +1241,62 @@
         blob(-1, 3, 2.6, 0.95);
       }
       // ala de delante con escarapela
-      ctx.fillStyle = J.wing;
-      poly(3, 0.9, -6, 6.8, -9.2, 6.8, -5.6, 1.1);
-      ctx.fillStyle = pal.torso;
-      blob(-5, 3.7, 1.7, 1.7);
       ctx.fillStyle = pal.pants;
+      poly(3, 0.9, -6, 6.8, -9.2, 6.8, -5.6, 1.1);
+      ctx.strokeStyle = edge;
+      ctx.stroke();
+      ctx.fillStyle = pal.accent;
+      blob(-5, 3.7, 1.7, 1.7);
+      ctx.fillStyle = pal.torso;
       blob(-5, 3.7, 0.85, 0.85);
       ctx.restore();
       drawHead(u, u.x + dir * 6.4, u.y - 3.3, 1.9, null);
+      // Bandera encima del avión, que se sepa de un vistazo de quién es.
+      const f = flag(u.info?.code);
+      if (f) {
+        const fw = 8.4;
+        const fh = 5.6;
+        const fx = u.x - dir * 2 - fw / 2;
+        const fy = u.y - 16.5;
+        ctx.drawImage(f, fx, fy, fw, fh);
+        ctx.strokeStyle = "rgba(0,0,0,0.55)";
+        ctx.lineWidth = 0.4;
+        ctx.strokeRect(fx, fy, fw, fh);
+      }
+    }
+
+    function drawHonorNames(c) {
+      const guard = c.honor.filter((u) => units.get(u.id) === u && Math.abs(u.x - goalX(u)) < 2);
+      if (!guard.length) return;
+      const S = CFG.scale;
+      ctx.textAlign = "center";
+      for (const u of guard) {
+        if (!u.info?.username) continue;
+        // Por encima de la banderita de la mochila (que llega a ~29 unidades sobre el suelo).
+        const y = groundY(u.x) - 31 * S - 14;
+        const label = honorLabel(u);
+        // Fondo oscuro detrás del nombre y el daño, para leerlo sobre cualquier cosa.
+        ctx.font = honorFont(u);
+        const bw = Math.max(ctx.measureText(label).width, 24) + 8;
+        ctx.fillStyle = "rgba(8,12,14,0.72)";
+        roundRect(u.x - bw / 2, y - 11, bw, 23, 4);
+        ctx.fill();
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        ctx.fillText(label, u.x + 0.6, y + 0.6);
+        ctx.fillStyle = u.honorRank === 0 ? COLORS.crit : COLORS[u.side].text;
+        ctx.fillText(label, u.x, y);
+        ctx.font = "600 8px system-ui, sans-serif";
+        ctx.fillStyle = "rgba(230,230,220,0.75)";
+        ctx.fillText(fmt(u.honorDamage ?? 0), u.x, y + 9);
+      }
+      // Título sobre la fila
+      const last = guard.reduce((a, b) => ((b.honorRank ?? 0) > (a.honorRank ?? 0) ? b : a));
+      const mid = (W / 2 + last.x) / 2;
+      ctx.font = "800 10px system-ui, sans-serif";
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillText(tr("winners").toUpperCase(), mid + 0.6, groundY(mid) - 31 * S - 38 + 0.6);
+      ctx.fillStyle = "#f4e7c4";
+      ctx.fillText(tr("winners").toUpperCase(), mid, groundY(mid) - 31 * S - 38);
     }
 
     function drawCelebration(t) {
@@ -944,12 +1305,13 @@
       const age = now() - c.at;
       if (!c.final && age > CFG.celebrateMs) {
         celebration = null;
-        if (c.hero.state === "hero") c.hero.state = "fight";
+        for (const u of [c.hero, ...c.honor]) if (u.state === "hero" || u.state === "honor") u.state = "fight";
         return;
       }
       const cx = W / 2;
       const hero = c.hero;
-      const arrived = Math.abs(hero.x - (cx - SIDE_DIR[c.side] * 8)) < 2;
+      const arrived = Math.abs(hero.x - goalX(hero)) < 2;
+      drawHonorNames(c);
       if (arrived) c.pole = Math.min(1, c.pole + 0.012);
       if (c.pole <= 0) return;
       const gy = groundY(cx);
@@ -967,11 +1329,15 @@
         const slices = 18;
         const raise = clamp((c.pole - 0.6) / 0.4, 0, 1);
         const top = gy - poleH + 1;
+        // Ondea hacia el lado contrario a la fila de honor, para no taparla.
+        const left = c.side === "attacker";
+        const x0 = left ? cx - 1 - w : cx + 1;
         for (let i = 0; i < slices; i++) {
           const k = i / slices;
-          const wave = Math.sin(t * 0.006 - i * 0.55) * 2.2 * k;
+          const away = left ? 1 - k : k; // la tela se mueve más cuanto más lejos del mástil
+          const wave = Math.sin(t * 0.006 - (left ? slices - i : i) * 0.55) * 2.2 * away;
           ctx.globalAlpha = raise;
-          ctx.drawImage(f, (90 * i) / slices, 0, 90 / slices, 60, cx + 1 + k * w, top + wave, w / slices + 0.5, h);
+          ctx.drawImage(f, (90 * i) / slices, 0, 90 / slices, 60, x0 + k * w, top + wave, w / slices + 0.5, h);
         }
         ctx.globalAlpha = 1;
         if (raise >= 1 && Math.random() < 0.18) {
@@ -984,16 +1350,18 @@
     function frame(t, dt) {
       const step = dt / 16.7;
       updateFront(step);
+      arrange();
       const f = front();
 
       // unidades
       for (const u of [...units.values()]) {
         if (u.state === "fight" && now() - u.lastHitAt > CFG.idleLeaveMs) u.state = "leave";
-        let tx;
-        if (u.state === "leave") tx = u.side === "defender" ? -40 : W + 40;
-        else if (u.state === "hero" && celebration) tx = W / 2 - SIDE_DIR[u.side] * 8;
-        else tx = targetX(u);
+        const tx = goalX(u);
         if (u.state === "enter" && Math.abs(tx - u.x) < 2) u.state = "fight";
+        if (Q.ambient && u.state === "fight" && !celebration && now() >= (u.nextAmbient ?? 0)) {
+          u.nextAmbient = now() + ambientDelay(u);
+          if (u.kind !== "jet" || Math.random() < 0.5) fire(u, false, Math.random() < 0.15);
+        }
 
         if (u.kind === "jet") {
           // Pasadas de bombardeo: cruza el frente, se mete en el lado enemigo y da la vuelta.
@@ -1006,26 +1374,30 @@
             if (u.x > lo && u.x < hi) u.state = "fight";
           } else if (u.x <= lo) u.heading = 1;
           else if (u.x >= hi) u.heading = -1;
-          u.x += u.heading * (u.state === "leave" ? 2.4 : 1.5) * step;
-          u.y = u.skyY + Math.sin(t * 0.003 + u.phase) * 3;
+          u.x += u.heading * (u.state === "leave" ? 2.4 : 1.5 * u.speed) * step;
+          u.y = jetLaneY(u) + Math.sin(t * 0.003 + u.phase) * 1.5;
         } else {
           const speed = (u.state === "leave" ? 0.9 : u.kind === "tank" ? 0.45 : 0.7) * step;
           u.x += clamp(tx - u.x, -speed, speed);
         }
+        u.rowT = lerp(u.rowT ?? 0, u.row ?? 0, clamp(0.06 * step, 0, 1)); // cambio de fila suave
         u.recoil = Math.max(0, u.recoil - 0.12 * step);
-        u.lunge = Math.max(0, u.lunge - 0.08 * step);
+        u.lunge = Math.max(0, u.lunge - 0.05 * step);
         if (u.state === "leave" && (u.x < -45 || u.x > W + 45)) units.delete(u.id);
       }
 
       // orden: los de atrás primero
-      const list = [...units.values()].sort((a, b) => (a.kind === "jet") - (b.kind === "jet") || b.depth - a.depth);
+      const list = [...units.values()].sort(
+        (a, b) => (a.kind === "jet") - (b.kind === "jet") || (b.rowT ?? 0) - (a.rowT ?? 0) || b.depth - a.depth,
+      );
       const S = CFG.scale;
       for (const u of list) {
-        // Se escala alrededor de los pies (o del centro del avión).
-        const ay = u.kind === "jet" ? u.y : groundY(u.x);
-        const us = S * (UNIT_SCALE[u.kind] ?? 1);
+        // Se escala alrededor de los pies (o del centro del avión); la fila de atrás, más arriba.
+        const jet = u.kind === "jet";
+        const ay = jet ? u.y : groundY(u.x);
+        const us = S * (UNIT_SCALE[u.kind] ?? 1) * (jet ? 1 : rowScale(u));
         ctx.save();
-        ctx.translate(u.x, ay);
+        ctx.translate(u.x, ay - (jet ? 0 : rowLift(u)));
         ctx.scale(us, us);
         ctx.translate(-u.x, -ay);
         if (u.kind === "tank") drawTank(u, t);
@@ -1075,13 +1447,13 @@
           blob(x, y, 3.6, 3.6);
           ctx.fillStyle = "#ffd690";
           blob(x, y, 1.8, 1.8);
-          if (Math.random() < 0.5) particles.push({ type: "smoke", x, y, vx: 0, vy: -0.05, r: 1.4, life: 420, t: 0 });
+          if (Math.random() < 0.5) smoke({ type: "smoke", x, y, vx: 0, vy: -0.05, r: 1.4, life: 420, t: 0 });
         } else {
           ctx.fillStyle = "#e9e4d6";
           blob(x, y, 2, 0.9);
           ctx.fillStyle = "#d34b3c";
           blob(x + Math.sign(s.x1 - s.x0) * 1.6, y, 0.8, 0.8);
-          particles.push({ type: "smoke", x, y, vx: 0, vy: -0.05, r: 1.6, life: 500, t: 0 });
+          smoke({ type: "smoke", x, y, vx: 0, vy: -0.05, r: 1.6, life: 500, t: 0 });
         }
         if (k >= 1) {
           if (s.missed) particles.push({ type: "dust", x: s.x1, y: groundY(s.x1), life: 400, t: 0 });
@@ -1093,7 +1465,7 @@
       });
 
       // partículas
-      if (particles.length > 400) particles.splice(0, particles.length - 400);
+      if (particles.length > Q.particles) particles.splice(0, particles.length - Q.particles);
       particles = particles.filter((p) => {
         p.t += dt;
         const k = p.t / p.life;
@@ -1156,7 +1528,7 @@
       });
     }
 
-    return { hit, celebrate, clear, frame, units: () => units };
+    return { hit, celebrate, clear, frame, trim, units: () => units };
   })();
 
   // ───────────────────────── bucle ─────────────────────────
@@ -1164,6 +1536,7 @@
   let last = now();
   function loop(t) {
     raf = requestAnimationFrame(loop);
+    if (t - last < 1000 / Q.fps - 2) return; // calidad baja: 30 fotogramas por segundo
     const dt = Math.min(50, t - last);
     last = t;
     mount();
@@ -1190,6 +1563,7 @@
   }, 1000);
 
   setEnabled(enabled);
+  setQuality(qualityName);
 
   // ───────────────────────── pruebas ─────────────────────────
   let simTimer = 0;
@@ -1222,7 +1596,8 @@
   window.__battleFx = {
     simulate,
     celebrate: (side = "attacker", final = false) => scene.celebrate(side, final),
-    state: () => ({ battle, units: scene.units().size }),
+    state: () => ({ battle, units: scene.units().size, quality: qualityName }),
+    quality: (name) => setQuality(name),
     toggle: () => setEnabled(!enabled),
     destroy() {
       cancelAnimationFrame(raf);
@@ -1234,6 +1609,7 @@
       if (JSON.parse === hookedParse) JSON.parse = origParse;
       canvas.remove();
       toggle.remove();
+      qualityBtn.remove();
       delete window.__battleFx;
     },
   };
